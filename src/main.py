@@ -1,5 +1,8 @@
 from fastapi import FastAPI
-from pydantic import BaseModel  # <-- NEW: Imports the data validator
+from pydantic import BaseModel
+import joblib
+import sqlite3  # <-- NEW: To read our database
+from src.database import save_prediction  # <-- NEW: Import our save function
 
 app = FastAPI(
     title="MedInsight API",
@@ -7,7 +10,9 @@ app = FastAPI(
     version="0.1.0"
 )
 
-# NEW: Define what the "Patient Clipboard" must look like
+print("Loading AI Model...")
+model = joblib.load("src/models/symptom_classifier.pkl")
+
 class PatientRecord(BaseModel):
     patient_id: str
     symptoms: str
@@ -17,13 +22,30 @@ class PatientRecord(BaseModel):
 def health_check():
     return {"system_status": "Healthy", "message": "MedInsight API is running perfectly."}
 
-# NEW: Create a door to receive the clipboard
 @app.post("/analyze")
 def analyze_record(record: PatientRecord):
-    # Later, our Machine Learning model goes here!
-    # For now, we just acknowledge receipt.
+    prediction_array = model.predict([record.symptoms])
+    ai_severity = prediction_array[0]
+
+    # NEW: Save the patient data and the AI's decision to SQL!
+    save_prediction(record.patient_id, record.symptoms, record.age, ai_severity)
+
     return {
-        "status": "Success",
-        "message": f"Analyzing symptoms for patient {record.patient_id}",
-        "received_data": record
+        "patient_id": record.patient_id,
+        "assessed_severity": ai_severity,
+        "status": "Saved to database"
     }
+
+# NEW: A route to open the filing cabinet and view all records
+@app.get("/records")
+def get_all_records():
+    # 1. Connect to the database
+    conn = sqlite3.connect("data/patients.db")
+    cursor = conn.cursor()
+    
+    # 2. Write an SQL query to grab everything (*) from the predictions table
+    cursor.execute("SELECT * FROM predictions")
+    rows = cursor.fetchall()  # Fetch all the results
+    
+    conn.close()
+    return {"total_records": len(rows), "data": rows}
